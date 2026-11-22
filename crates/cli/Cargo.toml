@@ -4,6 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+chain = { version = "0.1.0", path = "../chain" }
 game = { version = "0.1.0", path = "../game" }
 
 [lints]

@@ -52,6 +52,12 @@ fn ancestors_of_genesis_is_genesis_alone() {
 }
 
 #[test]
+fn ancestors_of_unknown_block_is_empty() {
+    let (ledger, _) = ledger_with_three_blocks();
+    assert_eq!(ledger.ancestors(Hash::from_bytes([9; 32])).count(), 0);
+}
+
+#[test]
 fn ancestors_is_lazy_and_composes_with_adapters() {
     let (ledger, hashes) = ledger_with_three_blocks();
     let newest_two: Vec<Hash> = ledger

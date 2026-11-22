@@ -8,6 +8,18 @@ use thiserror::Error;
 pub enum StorageError {
     #[error("блок {0} уже лежит в хранилище")]
     Duplicate(Hash),
+    #[error("ошибка ввода/вывода: {0}")]
+    Io(std::io::ErrorKind),
+    #[error("файл повреждён, позиция: {position}")]
+    Corrupted { position: usize },
+    #[error("файл не помещается")]
+    TooLarge,
+}
+
+impl From<std::io::Error> for StorageError {
+    fn from(value: std::io::Error) -> Self {
+        Self::Io(value.kind())
+    }
 }
 
 pub trait Storage {

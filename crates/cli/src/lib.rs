@@ -1,5 +1,9 @@
 //! Разбор команд, которые игрок вводит в терминале.
 
+mod session;
+
+pub use session::Session;
+
 use std::{error::Error, fmt::Display, num::ParseIntError};
 
 use game::{Action, Direction, PlayerId};
