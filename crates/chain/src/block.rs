@@ -1,4 +1,5 @@
 use crate::{ChainState, Encode, Hash, Transaction};
+use std::cell::OnceCell;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockHeader {
@@ -9,11 +10,20 @@ pub struct BlockHeader {
     pub nonce: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Block {
     header: BlockHeader,
     transactions: Vec<Transaction>,
+    hash: OnceCell<Hash>,
 }
+
+impl PartialEq for Block {
+    fn eq(&self, other: &Self) -> bool {
+        self.header == other.header && self.transactions == other.transactions
+    }
+}
+
+impl Eq for Block {}
 
 impl Encode for BlockHeader {
     fn encode(&self, out: &mut Vec<u8>) {
@@ -38,7 +48,13 @@ impl Block {
         Self {
             header,
             transactions,
+            hash: OnceCell::new(),
         }
+    }
+
+    #[must_use]
+    pub fn hash(&self) -> Hash {
+        *self.hash.get_or_init(|| self.header.digest())
     }
 
     #[must_use]
@@ -54,11 +70,6 @@ impl Block {
     #[must_use]
     pub fn transactions(&self) -> &[Transaction] {
         &self.transactions
-    }
-
-    #[must_use]
-    pub fn hash(&self) -> Hash {
-        self.header.digest()
     }
 
     #[must_use]

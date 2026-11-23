@@ -1,4 +1,9 @@
-use std::collections::BTreeSet;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeSet, HashMap},
+    ops::Deref,
+    rc::Rc,
+};
 
 use game::{GameState, PlayerId};
 use thiserror::Error;
@@ -14,8 +19,8 @@ pub enum ChainError {
     BadGenesis,
     #[error("неизвестный родитель: {0}")]
     UnknownParent(Hash),
-    #[error("not on tip: {tip} {parent}")]
-    NotOnTip { tip: Hash, parent: Hash },
+    #[error("блок уже существует: {0}")]
+    AlreadyKnown(Hash),
     #[error("неверная высота, ожидалось {expected} получил {got}")]
     WrongHeight { expected: u64, got: u64 },
     #[error("неверный корень транзакции")]
@@ -35,6 +40,16 @@ pub enum ChainError {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+pub enum Outcome {
+    Extended,
+    SideBranch,
+    Reorganized {
+        removed: Vec<Hash>,
+        added: Vec<Hash>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Rejected {
     pub transaction: Transaction,
     pub reason: ChainError,
@@ -42,10 +57,20 @@ pub struct Rejected {
 
 pub struct Ledger<S: Storage> {
     storage: S,
-    state: ChainState,
-    tip: Hash,
-    height: u64,
     rules: Vec<Box<dyn Rule>>,
+    entries: Vec<Entry>,
+    index: HashMap<Hash, BlockId>,
+    tip: BlockId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BlockId(usize);
+
+struct Entry {
+    hash: Hash,
+    parent: Option<BlockId>,
+    height: u64,
+    state: Rc<ChainState>,
 }
 
 impl<S: Storage> Ledger<S> {
@@ -63,45 +88,61 @@ impl<S: Storage> Ledger<S> {
     /// Возвращает `ChainError` при неверных полях блока
     pub fn with_rules(storage: S, rules: Vec<Box<dyn Rule>>) -> Result<Ledger<S>, ChainError> {
         let genesis = Block::genesis();
+        let root = Entry {
+            hash: genesis.hash(),
+            parent: None,
+            height: 0,
+            state: Rc::new(ChainState::genesis()),
+        };
         let mut ledger = Ledger {
             storage,
-            state: ChainState::genesis(),
-            tip: genesis.hash(),
-            height: 0,
             rules,
+            index: HashMap::from([(root.hash, BlockId(0))]),
+            entries: vec![root],
+            tip: BlockId(0),
         };
         match ledger.storage.get_at(0) {
             None => ledger.storage.put(genesis)?,
             Some(first) if *first == genesis => {}
             Some(_) => return Err(ChainError::BadGenesis),
         }
-        for block in (1..).map_while(|position| ledger.storage.get_at(position)) {
-            let state = ledger.validate(block)?;
-            ledger.tip = block.hash();
-            ledger.height = block.header().height;
-            ledger.state = state;
+        for position in 1..ledger.storage().len() {
+            let Some(block) = ledger.storage.get_at(position) else {
+                break;
+            };
+            let entry = ledger.validate(block)?;
+            ledger.attach(entry);
         }
         Ok(ledger)
+    }
+
+    fn entry(&self, id: BlockId) -> &Entry {
+        &self.entries[id.0]
     }
 
     /// Добавляет блок в журнал
     ///
     /// # Errors
-    /// Возвращает `ChainError` при неверных полях блока
-    pub fn add_block(&mut self, block: Block) -> Result<(), ChainError> {
-        let state = self.validate(&block)?;
-        let height = block.header().height;
-        let tip = block.hash();
+    /// `AlreadyKnown`, `UnknownParent`; `Storage`, если отказало хранилище.
+    pub fn add_block(&mut self, block: Block) -> Result<Outcome, ChainError> {
+        let entry = self.validate(&block)?;
         self.storage.put(block)?;
-        self.height = height;
-        self.tip = tip;
-        self.state = state;
-        Ok(())
+        Ok(self.attach(entry))
     }
 
     #[must_use]
-    pub fn build_block(&self, candidates: &[Transaction]) -> (Block, Vec<Rejected>) {
-        let mut state = self.state().clone();
+    pub fn build_block_on(
+        &self,
+        parent: &Hash,
+        candidates: &[Transaction],
+    ) -> Option<(Block, Vec<Rejected>)> {
+        let &id = self.index.get(parent)?;
+        Some(self.assemble(self.entry(id), candidates))
+    }
+
+    #[must_use]
+    fn assemble(&self, parent: &Entry, candidates: &[Transaction]) -> (Block, Vec<Rejected>) {
+        let mut state = parent.state.deref().to_owned();
         let mut included: Vec<Transaction> = Vec::new();
         let mut rejected = Vec::new();
         for tx in candidates {
@@ -124,8 +165,8 @@ impl<S: Storage> Ledger<S> {
             }
         }
         let header = BlockHeader {
-            parent: self.tip(),
-            height: self.height().saturating_add(1),
+            parent: parent.hash,
+            height: parent.height.saturating_add(1),
             state_root: state.digest(),
             tx_root: Block::tx_root(&included),
             nonce: 0,
@@ -134,18 +175,43 @@ impl<S: Storage> Ledger<S> {
     }
 
     #[must_use]
+    pub fn build_block(&self, candidates: &[Transaction]) -> (Block, Vec<Rejected>) {
+        self.assemble(self.entry(self.tip), candidates)
+    }
+
+    #[must_use]
+    pub fn transactions_in(&self, blocks: &[Hash]) -> Vec<Transaction> {
+        blocks
+            .iter()
+            .filter_map(|hash| self.storage.get(hash))
+            .flat_map(|block| block.transactions().iter().cloned())
+            .collect()
+    }
+
+    #[must_use]
     pub fn tip(&self) -> Hash {
-        self.tip
+        self.entry(self.tip).hash
     }
 
     #[must_use]
     pub fn height(&self) -> u64 {
-        self.height
+        self.entry(self.tip).height
     }
 
     #[must_use]
     pub fn state(&self) -> &ChainState {
-        &self.state
+        &self.entry(self.tip).state
+    }
+
+    #[must_use]
+    pub fn state_at(&self, hash: &Hash) -> Option<&ChainState> {
+        let position = self.index.get(hash)?;
+        Some(&self.entry(*position).state)
+    }
+
+    #[must_use]
+    pub fn contains(&self, hash: &Hash) -> bool {
+        self.index.contains_key(hash)
     }
 
     #[must_use]
@@ -175,43 +241,99 @@ impl<S: Storage> Ledger<S> {
     ///
     /// # Errors
     /// Возвращает `ChainError` при неверных полях блока
-    pub fn validate(&self, block: &Block) -> Result<ChainState, ChainError> {
+    fn validate(&self, block: &Block) -> Result<Entry, ChainError> {
         let header = block.header();
-        if header.parent != self.tip {
-            if self.storage.get(&header.parent).is_some() {
-                return Err(ChainError::NotOnTip {
-                    tip: self.tip,
-                    parent: header.parent,
-                });
-            }
-            return Err(ChainError::UnknownParent(header.parent));
+        let hash = block.hash();
+        if self.index.contains_key(&hash) {
+            return Err(ChainError::AlreadyKnown(hash));
         }
-        let expected_height = self.height.checked_add(1);
+        let parent_id = self
+            .index
+            .get(&header.parent)
+            .copied()
+            .ok_or(ChainError::UnknownParent(header.parent))?;
+        let parent = self.entry(parent_id);
+        let expected_height = parent.height.checked_add(1);
         if expected_height != Some(header.height) {
             return Err(ChainError::WrongHeight {
-                expected: self.height + 1,
+                expected: parent.height + 1,
                 got: header.height,
             });
         }
         if Block::tx_root(block.transactions()) != header.tx_root {
             return Err(WrongTxRoot);
         }
-        let mut state = self.state.clone();
-        for (index, tx) in block.transactions().iter().enumerate() {
-            self.check_rules(
-                state.game(),
-                block.transactions().get(..index).unwrap_or_default(),
-                index,
-                tx,
-            )?;
-            state
-                .apply(tx)
-                .map_err(|source| ChainError::Transaction { index, source })?;
-        }
+        let state = if block.transactions().is_empty() {
+            Rc::clone(&parent.state)
+        } else {
+            let mut state = ChainState::clone(&parent.state);
+            for (index, tx) in block.transactions().iter().enumerate() {
+                self.check_rules(
+                    state.game(),
+                    block.transactions().get(..index).unwrap_or_default(),
+                    index,
+                    tx,
+                )?;
+                state
+                    .apply(tx)
+                    .map_err(|source| ChainError::Transaction { index, source })?;
+            }
+            Rc::new(state)
+        };
+
         if state.digest() != header.state_root {
             return Err(ChainError::WrongStateRoot);
         }
-        Ok(state)
+        Ok(Entry {
+            hash,
+            parent: Some(parent_id),
+            height: header.height,
+            state,
+        })
+    }
+
+    fn attach(&mut self, entry: Entry) -> Outcome {
+        let old_tip = self.tip;
+        let old = self.entry(old_tip);
+        let is_extension = entry.parent == Some(old_tip);
+        let is_better = (entry.height, Reverse(entry.hash)) > (old.height, Reverse(old.hash));
+        let id = BlockId(self.entries.len());
+        self.index.insert(entry.hash, id);
+        self.entries.push(entry);
+        if is_extension {
+            self.tip = id;
+            Outcome::Extended
+        } else if is_better {
+            let (removed, added) = self.fork_paths(old_tip, id);
+            self.tip = id;
+            Outcome::Reorganized { removed, added }
+        } else {
+            Outcome::SideBranch
+        }
+    }
+
+    fn fork_paths(&self, mut old: BlockId, mut new: BlockId) -> (Vec<Hash>, Vec<Hash>) {
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        while old != new {
+            let old_entry = self.entry(old);
+            let new_entry = self.entry(new);
+            if new_entry.height >= old_entry.height {
+                added.push(new_entry.hash);
+                let Some(parent) = new_entry.parent else {
+                    break;
+                };
+                new = parent;
+            } else {
+                removed.push(old_entry.hash);
+                let Some(parent) = old_entry.parent else {
+                    break;
+                };
+                old = parent;
+            }
+        }
+        added.reverse();
+        (removed, added)
     }
 
     #[must_use]
@@ -224,7 +346,7 @@ impl<S: Storage> Ledger<S> {
 
     #[must_use]
     pub fn block_at_height(&self, height: u64) -> Option<&Block> {
-        self.ancestors(self.tip)
+        self.ancestors(self.tip())
             .find(|block| block.header().height == height)
     }
 
@@ -237,7 +359,7 @@ impl<S: Storage> Ledger<S> {
     }
 
     pub fn transactions_of(&self, player: PlayerId) -> impl Iterator<Item = &Transaction> {
-        self.ancestors(self.tip)
+        self.ancestors(self.tip())
             .flat_map(|block| block.transactions().iter().rev())
             .filter(move |tx| tx.sender == player)
     }

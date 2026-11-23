@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use crate::{Block, Hash};
@@ -72,6 +73,7 @@ impl Storage for MemoryStorage {
 pub struct CountingStorage<S: Storage> {
     inner: S,
     puts: u64,
+    gets: Cell<u64>,
 }
 
 impl<S: Storage> Storage for CountingStorage<S> {
@@ -82,6 +84,7 @@ impl<S: Storage> Storage for CountingStorage<S> {
     }
 
     fn get(&self, hash: &Hash) -> Option<&Block> {
+        self.gets.update(|count| count.saturating_add(1));
         self.inner.get(hash)
     }
 
@@ -103,7 +106,15 @@ impl MemoryStorage {
 
 impl<S: Storage> CountingStorage<S> {
     pub fn new(inner: S) -> CountingStorage<S> {
-        CountingStorage { inner, puts: 0 }
+        CountingStorage {
+            inner,
+            puts: 0,
+            gets: Cell::new(0),
+        }
+    }
+
+    pub fn gets(&self) -> u64 {
+        self.gets.get()
     }
 
     pub fn puts(&self) -> u64 {

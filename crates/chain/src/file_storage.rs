@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+use std::mem::DropGuard;
 use std::path::Path;
 
 use crate::{Block, Decode, Encode, Hash, Reader, Storage, StorageError};
@@ -80,8 +81,13 @@ impl Storage for FileStorage {
             return Err(StorageError::Duplicate(hash));
         }
         let record = encode_record(&block)?;
-        self.file.write_all(&record)?;
-        self.file.flush()?;
+        let start = self.file.metadata()?.len();
+        let mut file = DropGuard::new(&mut self.file, move |file| {
+            let _ = file.set_len(start);
+        });
+        file.write_all(&record)?;
+        file.flush()?;
+        DropGuard::dismiss(file);
         self.remember(hash, block);
         Ok(())
     }

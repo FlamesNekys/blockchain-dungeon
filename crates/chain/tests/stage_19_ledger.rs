@@ -127,23 +127,6 @@ fn block_with_unknown_parent_is_rejected() {
 }
 
 #[test]
-fn block_on_old_parent_is_rejected() {
-    let mut ledger = new_ledger();
-    let genesis = ledger.tip();
-    let (first, _) = ledger.build_block(&[tx(1, 0, Action::Wait)]);
-    let (rival, _) = ledger.build_block(&[tx(2, 0, Action::Wait)]);
-    let tip = first.hash();
-    ledger.add_block(first).expect("первый блок верен");
-    assert_eq!(
-        ledger.add_block(rival),
-        Err(ChainError::NotOnTip {
-            tip,
-            parent: genesis
-        })
-    );
-}
-
-#[test]
 fn block_with_wrong_height_is_rejected() {
     let mut ledger = new_ledger();
     let (mut header, transactions) = block_on(&ledger, Vec::new());
