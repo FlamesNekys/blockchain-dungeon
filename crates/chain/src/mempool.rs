@@ -43,6 +43,10 @@ impl Mempool {
         self.waiting.get(&key(transaction)) == Some(transaction)
     }
 
+    pub fn transactions(&self) -> impl Iterator<Item = &Transaction> {
+        self.waiting.values()
+    }
+
     pub fn insert(&mut self, transaction: Transaction) -> Admission {
         match self.waiting.entry(key(&transaction)) {
             Entry::Vacant(slot) => {

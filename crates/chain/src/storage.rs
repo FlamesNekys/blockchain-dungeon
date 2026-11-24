@@ -1,5 +1,5 @@
-use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{Block, Hash};
 
@@ -73,7 +73,7 @@ impl Storage for MemoryStorage {
 pub struct CountingStorage<S: Storage> {
     inner: S,
     puts: u64,
-    gets: Cell<u64>,
+    gets: AtomicU64,
 }
 
 impl<S: Storage> Storage for CountingStorage<S> {
@@ -84,7 +84,7 @@ impl<S: Storage> Storage for CountingStorage<S> {
     }
 
     fn get(&self, hash: &Hash) -> Option<&Block> {
-        self.gets.update(|count| count.saturating_add(1));
+        self.gets.fetch_add(1, Ordering::Relaxed);
         self.inner.get(hash)
     }
 
@@ -109,12 +109,12 @@ impl<S: Storage> CountingStorage<S> {
         CountingStorage {
             inner,
             puts: 0,
-            gets: Cell::new(0),
+            gets: AtomicU64::new(0),
         }
     }
 
     pub fn gets(&self) -> u64 {
-        self.gets.get()
+        self.gets.load(Ordering::Relaxed)
     }
 
     pub fn puts(&self) -> u64 {

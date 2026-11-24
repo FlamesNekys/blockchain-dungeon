@@ -1,5 +1,5 @@
 use crate::{ChainState, Encode, Hash, Transaction};
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockHeader {
@@ -14,7 +14,7 @@ pub struct BlockHeader {
 pub struct Block {
     header: BlockHeader,
     transactions: Vec<Transaction>,
-    hash: OnceCell<Hash>,
+    hash: OnceLock<Hash>,
 }
 
 impl PartialEq for Block {
@@ -48,7 +48,7 @@ impl Block {
         Self {
             header,
             transactions,
-            hash: OnceCell::new(),
+            hash: OnceLock::new(),
         }
     }
 

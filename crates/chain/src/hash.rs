@@ -27,6 +27,19 @@ impl Hash {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+
+    #[must_use]
+    pub fn leading_zero_bits(&self) -> u32 {
+        let mut bits = 0;
+        for byte in self.0 {
+            let count = byte.leading_zeros();
+            bits += count;
+            if count != 8 {
+                break;
+            }
+        }
+        bits
+    }
 }
 
 impl fmt::Display for Hash {

@@ -2,7 +2,7 @@ use game::{Action, GameState};
 
 use crate::Transaction;
 
-pub trait Rule {
+pub trait Rule: Send + Sync {
     fn name(&self) -> &'static str;
 
     /// Проверяет состояние игры и транзакцию на соответствие правилу

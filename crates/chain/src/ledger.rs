@@ -2,7 +2,7 @@ use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashMap},
     ops::Deref,
-    rc::Rc,
+    sync::Arc,
 };
 
 use game::{GameState, PlayerId};
@@ -21,6 +21,8 @@ pub enum ChainError {
     UnknownParent(Hash),
     #[error("блок уже существует: {0}")]
     AlreadyKnown(Hash),
+    #[error("количество нулевых битов неверное, ожидалось: {required}, получили: {got}")]
+    NotEnoughWork { required: u32, got: u32 },
     #[error("неверная высота, ожидалось {expected} получил {got}")]
     WrongHeight { expected: u64, got: u64 },
     #[error("неверный корень транзакции")]
@@ -61,6 +63,7 @@ pub struct Ledger<S: Storage> {
     entries: Vec<Entry>,
     index: HashMap<Hash, BlockId>,
     tip: BlockId,
+    difficulty: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +73,7 @@ struct Entry {
     hash: Hash,
     parent: Option<BlockId>,
     height: u64,
-    state: Rc<ChainState>,
+    state: Arc<ChainState>,
 }
 
 impl<S: Storage> Ledger<S> {
@@ -82,21 +85,34 @@ impl<S: Storage> Ledger<S> {
         Ledger::with_rules(storage, Vec::new())
     }
 
-    /// Создаёт родительский журнал
+    /// Создаёт родительский журнал с правилами
     ///
     /// # Errors
     /// Возвращает `ChainError` при неверных полях блока
     pub fn with_rules(storage: S, rules: Vec<Box<dyn Rule>>) -> Result<Ledger<S>, ChainError> {
+        Ledger::with_settings(storage, rules, 0)
+    }
+
+    /// Создаёт родительский журнал с настройками
+    ///
+    /// # Errors
+    /// Возвращает `ChainError` при неверных полях блока
+    pub fn with_settings(
+        storage: S,
+        rules: Vec<Box<dyn Rule>>,
+        difficulty: u32,
+    ) -> Result<Ledger<S>, ChainError> {
         let genesis = Block::genesis();
         let root = Entry {
             hash: genesis.hash(),
             parent: None,
             height: 0,
-            state: Rc::new(ChainState::genesis()),
+            state: Arc::new(ChainState::genesis()),
         };
         let mut ledger = Ledger {
             storage,
             rules,
+            difficulty,
             index: HashMap::from([(root.hash, BlockId(0))]),
             entries: vec![root],
             tip: BlockId(0),
@@ -138,6 +154,11 @@ impl<S: Storage> Ledger<S> {
     ) -> Option<(Block, Vec<Rejected>)> {
         let &id = self.index.get(parent)?;
         Some(self.assemble(self.entry(id), candidates))
+    }
+
+    #[must_use]
+    pub fn difficulty(&self) -> u32 {
+        self.difficulty
     }
 
     #[must_use]
@@ -247,6 +268,13 @@ impl<S: Storage> Ledger<S> {
         if self.index.contains_key(&hash) {
             return Err(ChainError::AlreadyKnown(hash));
         }
+        let got = hash.leading_zero_bits();
+        if got < self.difficulty {
+            return Err(ChainError::NotEnoughWork {
+                required: self.difficulty,
+                got,
+            });
+        }
         let parent_id = self
             .index
             .get(&header.parent)
@@ -264,7 +292,7 @@ impl<S: Storage> Ledger<S> {
             return Err(WrongTxRoot);
         }
         let state = if block.transactions().is_empty() {
-            Rc::clone(&parent.state)
+            Arc::clone(&parent.state)
         } else {
             let mut state = ChainState::clone(&parent.state);
             for (index, tx) in block.transactions().iter().enumerate() {
@@ -278,7 +306,7 @@ impl<S: Storage> Ledger<S> {
                     .apply(tx)
                     .map_err(|source| ChainError::Transaction { index, source })?;
             }
-            Rc::new(state)
+            Arc::new(state)
         };
 
         if state.digest() != header.state_root {
