@@ -1,0 +1,15 @@
+[package]
+name = "node"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+chain = { version = "0.1.0", path = "../chain" }
+game = { version = "0.1.0", path = "../game" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["full"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+
+[lints]
+workspace = true

@@ -1,6 +1,9 @@
 //! Разбор команд, которые игрок вводит в терминале.
 
+mod remote;
 mod session;
+
+pub use remote::{Remote, RemoteError, View};
 
 pub use session::Session;
 

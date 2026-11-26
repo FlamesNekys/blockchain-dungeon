@@ -6,6 +6,11 @@ edition.workspace = true
 [dependencies]
 chain = { version = "0.1.0", path = "../chain" }
 game = { version = "0.1.0", path = "../game" }
+node = { version = "0.1.0", path = "../node" }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
