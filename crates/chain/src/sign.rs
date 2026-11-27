@@ -42,7 +42,7 @@ impl fmt::Debug for SecretKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Encode)]
 pub struct SignedTransaction {
     pub transaction: Transaction,
     pub signature: Signature,
@@ -185,12 +185,5 @@ impl Encode for PublicKey {
 impl Encode for Signature {
     fn encode(&self, out: &mut Vec<u8>) {
         self.0.encode(out);
-    }
-}
-
-impl Encode for SignedTransaction {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.transaction.encode(out);
-        self.signature.encode(out);
     }
 }

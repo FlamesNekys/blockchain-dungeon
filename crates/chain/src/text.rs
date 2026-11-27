@@ -1,6 +1,6 @@
 use std::str::SplitWhitespace;
 
-use game::{Direction, PlayerId};
+use game::{ActionKind, Direction, PlayerId};
 use thiserror::Error;
 
 use crate::{ActionView, TxView};
@@ -60,21 +60,21 @@ fn parse_action<'a>(
     verb: &'a str,
     words: &mut SplitWhitespace<'a>,
 ) -> Result<ActionView<'a>, ParseError<'a>> {
-    let action = match verb {
-        "move" => ActionView::Move(parse_direction(next_word(words)?)?),
-        "use" => ActionView::UseItem {
+    let kind = ActionKind::parse_verb(verb).ok_or(ParseError::UnknownVerb(verb))?;
+    let action = match kind {
+        ActionKind::Move => ActionView::Move(parse_direction(next_word(words)?)?),
+        ActionKind::UseItem => ActionView::UseItem {
             item: next_word(words)?,
         },
-        "attack" => ActionView::Attack {
+        ActionKind::Attack => ActionView::Attack {
             target: parse_target(next_word(words)?)?,
         },
-        "give" => ActionView::Give {
+        ActionKind::Give => ActionView::Give {
             to: parse_target(next_word(words)?)?,
             item: next_word(words)?,
         },
-        "pick" => ActionView::PickUp,
-        "wait" => ActionView::Wait,
-        other => return Err(ParseError::UnknownVerb(other)),
+        ActionKind::PickUp => ActionView::PickUp,
+        ActionKind::Wait => ActionView::Wait,
     };
     Ok(action)
 }

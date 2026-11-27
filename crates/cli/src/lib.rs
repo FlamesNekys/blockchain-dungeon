@@ -9,7 +9,7 @@ pub use session::Session;
 
 use std::{error::Error, fmt::Display, num::ParseIntError};
 
-use game::{Action, Direction, PlayerId};
+use game::{Action, ActionKind, Direction, PlayerId};
 
 use crate::CommandError::{
     Empty, ExtraArgument, MissingArgument, MissingVerb, UnknownDirection, UnknownVerb,
@@ -69,21 +69,23 @@ pub fn parse_command(line: &str) -> Result<Command, CommandError> {
     let mut parts = line.split_whitespace();
     let who = PlayerId(parts.next().ok_or(CommandError::Empty)?.parse()?);
     let verb = parts.next().ok_or(CommandError::MissingVerb)?;
-    let action = match verb {
-        "move" => Action::Move(parse_direction(
+    let kind =
+        ActionKind::parse_verb(verb).ok_or_else(|| CommandError::UnknownVerb(verb.to_owned()))?;
+    let action = match kind {
+        ActionKind::Move => Action::Move(parse_direction(
             parts.next().ok_or(CommandError::MissingArgument)?,
         )?),
-        "attack" => Action::Attack {
+        ActionKind::Attack => Action::Attack {
             target: PlayerId(parts.next().ok_or(CommandError::MissingArgument)?.parse()?),
         },
-        "pick" => Action::PickUp,
-        "use" => Action::UseItem {
+        ActionKind::PickUp => Action::PickUp,
+        ActionKind::UseItem => Action::UseItem {
             item: parts
                 .next()
                 .ok_or(CommandError::MissingArgument)?
                 .to_owned(),
         },
-        "give" => {
+        ActionKind::Give => {
             let target = PlayerId(parts.next().ok_or(CommandError::MissingArgument)?.parse()?);
             let item = parts
                 .next()
@@ -91,8 +93,7 @@ pub fn parse_command(line: &str) -> Result<Command, CommandError> {
                 .to_owned();
             Action::Give { to: target, item }
         }
-        "wait" => Action::Wait,
-        other => return Err(CommandError::UnknownVerb(other.to_owned())),
+        ActionKind::Wait => Action::Wait,
     };
     if let Some(ext) = parts.next() {
         return Err(CommandError::ExtraArgument(ext.to_owned()));

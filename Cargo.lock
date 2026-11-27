@@ -34,6 +34,7 @@ name = "chain"
 version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
+ "encode-derive",
  "game",
  "sha2",
  "thiserror",
@@ -132,6 +133,15 @@ dependencies = [
  "sha2",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "encode-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

@@ -1,11 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use chain::{
-    Admission, Block, ChainError, Encode, Hash, KeyRing, Ledger, Mempool, Outcome,
+    Admission, Block, ChainError, Encode, KeyRing, Ledger, Mempool, Outcome, Recent,
     SignedTransaction, Storage, mine_block,
 };
 use tokio::sync::{mpsc, oneshot, watch};
@@ -15,7 +15,8 @@ use tracing::{info, warn};
 
 use crate::{Message, NodeConfig, NodeStatus};
 
-const SEEN_LIMIT: usize = 10_000;
+// буфер постоянно живёт внутри асинхронной задачи и при 10_000 лимита занимал бы 320 килобайт
+const SEEN_LIMIT: usize = 1024;
 
 pub(crate) type PeerId = u64;
 
@@ -76,7 +77,7 @@ pub(crate) struct Owner<S: Storage> {
     // Порядок обхода HashMap влияет лишь на то, кому сообщение уйдёт на мгновение раньше,
     // а на согласие узлов не влияет никак.
     peers: HashMap<PeerId, Peer>,
-    seen: HashSet<Hash>,
+    seen: Recent<SEEN_LIMIT>,
     mining: Option<Mining>,
     next_job: u64,
     should_announce: bool,
@@ -101,7 +102,7 @@ impl<S: Storage + Send + 'static> Owner<S> {
             stop,
             tasks,
             peers: HashMap::new(),
-            seen: HashSet::new(),
+            seen: Recent::new(),
             mining: None,
             next_job: 0,
             should_announce: false,
@@ -190,9 +191,6 @@ impl<S: Storage + Send + 'static> Owner<S> {
             Admission::Added => {}
             Admission::Duplicate => return Verdict::Accepted,
             Admission::Conflict => return Verdict::Ignored,
-        }
-        if self.seen.len() == SEEN_LIMIT {
-            self.seen.clear();
         }
         self.seen.insert(key);
         self.broadcast(source, &Message::NewTx(signed));

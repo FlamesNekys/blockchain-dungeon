@@ -6,19 +6,11 @@ use thiserror::Error;
 use crate::Encode;
 use crate::encode::encode_len;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Encode)]
 pub struct Transaction {
     pub sender: PlayerId,
     pub nonce: u64,
     pub action: Action,
-}
-
-impl Encode for Transaction {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.sender.encode(out);
-        self.nonce.encode(out);
-        self.action.encode(out);
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

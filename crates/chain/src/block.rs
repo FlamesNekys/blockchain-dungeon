@@ -1,7 +1,7 @@
 use crate::{ChainState, Encode, Hash, Transaction};
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Encode)]
 pub struct BlockHeader {
     pub parent: Hash,
     pub height: u64,
@@ -24,16 +24,6 @@ impl PartialEq for Block {
 }
 
 impl Eq for Block {}
-
-impl Encode for BlockHeader {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.parent.encode(out);
-        self.height.encode(out);
-        self.state_root.encode(out);
-        self.tx_root.encode(out);
-        self.nonce.encode(out);
-    }
-}
 
 impl Encode for Block {
     fn encode(&self, out: &mut Vec<u8>) {
